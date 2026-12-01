@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>SINGULARITY</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;background:#000;overflow:hidden;font-family:ui-monospace,Menlo,Consolas,monospace;color:#9fe;touch-action:none;user-select:none}
+canvas{display:block;width:100vw;height:100vh;cursor:crosshair}
+#hud{position:fixed;left:16px;top:14px;font-size:11px;letter-spacing:.14em;line-height:1.7;text-transform:uppercase;pointer-events:none;text-shadow:0 0 8px #0ff8}
+#hud b{display:block;font-size:20px;letter-spacing:.4em;color:#fff;margin-bottom:4px}
+#hud span{opacity:.6}
+#stat{position:fixed;right:16px;bottom:12px;font-size:10px;letter-spacing:.2em;opacity:.55;text-transform:uppercase}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>SINGULARITY</b>
+<span>click</span> spawn well &nbsp; <span>hold</span> pull<br>
+<span>shift/right</span> repel &nbsp; <span>space</span> supernova<br>
+<span>1 2 3</span> presets &nbsp; <span>c</span> clear &nbsp; <span>dbl-click</span> reset</div>
+<div id="stat"></div>
+<script>
+(()=>{
+const c=document.getElementById('c'),x=c.getContext('2d'),stat=document.getElementById('stat');
+let W,H,D=Math.min(devicePixelRatio||1,2);
+function rs(){W=innerWidth;H=innerHeight;c.width=W*D;c.height=H*D;x.setTransform(D,0,0,D,0,0);x.fillStyle='#000';x.fillRect(0,0,W,H)}
+addEventListener('resize',rs);rs();
+
+const N=innerWidth<700?3500:7000,G=2400,SOFT=900,VMAX=16;
+const px=new Float32Array(N),py=new Float32Array(N),vx=new Float32Array(N),vy=new Float32Array(N);
+let wells=[],waves=[],ptr={x:W/2,y:H/2,down:false,repel:false,t:0,moved:0},swallowed=0,frame=0;
+
+const cols=[];for(let i=0;i<9;i++)cols.push('hsl('+(215-i*24)+',100%,'+(48+i*3)+'%)');
+
+function well(x,y,m,vxx=0,vyy=0){wells.push({x,y,m,vx:vxx,vy:vyy,age:0})}
+function orbit(i,center){
+  const a=Math.random()*6.2832,r=40+Math.pow(Math.random(),.7)*Math.min(W,H)*.48;
+  const cx=center?center.x:W/2,cy=center?center.y:H/2,m=center?center.m:1;
+  px[i]=cx+Math.cos(a)*r;py[i]=cy+Math.sin(a)*r;
+  const v=Math.sqrt(G*m/r)*(.75+Math.random()*.4);
+  vx[i]=-Math.sin(a)*v;vy[i]=Math.cos(a)*v;
+}
+function reseed(){for(let i=0;i<N;i++)orbit(i,wells[(Math.random()*wells.length)|0])}
+function preset(n){
+  wells=[];waves=[];swallowed=0;
+  const cx=W/2,cy=H/2,s=Math.min(W,H);
+  if(n===1){well(cx,cy,1)}
+  if(n===2){well(cx-s*.18,cy,1,0,2.2);well(cx+s*.18,cy,1,0,-2.2)}
+  if(n===3){for(let k=0;k<3;k++){const a=k*2.094;well(cx+Math.cos(a)*s*.2,cy+Math.sin(a)*s*.2,.8,-Math.sin(a)*2.4,Math.cos(a)*2.4)}}
+  reseed();
+}
+
+function wave(wx,wy){waves.push({x:wx,y:wy,r:0,life:1})}
+
+c.addEventListener('contextmenu',e=>e.preventDefault());
+c.addEventListener('pointerdown',e=>{ptr.down=true;ptr.repel=e.shiftKey||e.button===2;ptr.t=performance.now();ptr.moved=0;ptr.x=e.clientX;ptr.y=e.clientY;c.setPointerCapture(e.pointerId)});
+c.addEventListener('pointermove',e=>{ptr.moved+=Math.abs(e.clientX-ptr.x)+Math.abs(e.clientY-ptr.y);ptr.x=e.clientX;ptr.y=e.clientY});
+c.addEventListener('pointerup',e=>{
+  if(performance.now()-ptr.t<180&&ptr.moved<12&&!ptr.repel&&wells.length<9){well(e.clientX,e.clientY,.7+Math.random()*.6);wave(e.clientX,e.clientY)}
+  ptr.down=false});
+c.addEventListener('dblclick',()=>preset(1));
+addEventListener('keydown',e=>{
+  if(e.code==='Space'){e.preventDefault();wave(ptr.x,ptr.y)}
+  else if(e.key==='c'){wells=[];wells.push({x:-9999,y:-9999,m:0,vx:0,vy:0,age:0});wells.length=0}
+  else if('123'.includes(e.key))preset(+e.key);
+});
+
+function respawn(i){
+  const side=Math.random()*4|0,t=Math.random();
+  px[i]=side===0?t*W:side===1?W:side===2?t*W:0;
+  py[i]=side===0?0:side===1?t*H:side===2?H:t*H;
+  const tx=W/2-px[i],ty=H/2-py[i],d=Math.hypot(tx,ty)||1,sp=1+Math.random()*2.5;
+  vx[i]=(tx/d)*sp+(-ty/d)*sp*.8;vy[i]=(ty/d)*sp+(tx/d)*sp*.8;
+}
+
+function step(){
+  // wells attract each other, bounce off edges
+  for(let a=0;a<wells.length;a++){const A=wells[a];
+    for(let b=a+1;b<wells.length;b++){const B=wells[b],dx=B.x-A.x,dy=B.y-A.y,d2=dx*dx+dy*dy+4000,f=G*.18/(d2*Math.sqrt(d2));
+      A.vx+=dx*f*B.m;A.vy+=dy*f*B.m;B.vx-=dx*f*A.m;B.vy-=dy*f*A.m}
+    A.x+=A.vx;A.y+=A.vy;A.age++;
+    if(A.x<30||A.x>W-30)A.vx*=-.9;if(A.y<30||A.y>H-30)A.vy*=-.9;
+    A.x=Math.max(20,Math.min(W-20,A.x));A.y=Math.max(20,Math.min(H-20,A.y));
+  }
+  const pm=ptr.down?(ptr.repel?-2.2:2.6):0;
+  for(let i=0;i<N;i++){
+    let X=px[i],Y=py[i],VX=vx[i],VY=vy[i];
+    for(let k=0;k<wells.length;k++){const w=wells[k],dx=w.x-X,dy=w.y-Y,d2=dx*dx+dy*dy;
+      if(d2<w.m*90){respawn(i);swallowed++;X=px[i];Y=py[i];VX=vx[i];VY=vy[i];continue}
+      const f=G*w.m/((d2+SOFT)*Math.sqrt(d2+SOFT));VX+=dx*f;VY+=dy*f}
+    if(pm){const dx=ptr.x-X,dy=ptr.y-Y,d2=dx*dx+dy*dy,f=G*pm/((d2+SOFT)*Math.sqrt(d2+SOFT));VX+=dx*f;VY+=dy*f}
+    for(let k=0;k<waves.length;k++){const w=waves[k],dx=X-w.x,dy=Y-w.y,d=Math.sqrt(dx*dx+dy*dy)+.01,e=d-w.r;
+      if(e>-24&&e<24){const f=(1-Math.abs(e)/24)*w.life*2.2;VX+=dx/d*f;VY+=dy/d*f}}
+    const s=Math.sqrt(VX*VX+VY*VY);if(s>VMAX){VX*=VMAX/s;VY*=VMAX/s}
+    X+=VX;Y+=VY;
+    if(X<-50||X>W+50||Y<-50||Y>H+50){px[i]=X;py[i]=Y;respawn(i);continue}
+    px[i]=X;py[i]=Y;vx[i]=VX;vy[i]=VY;
+  }
+  for(let k=waves.length-1;k>=0;k--){const w=waves[k];w.r+=9;w.life-=.014;if(w.life<=0)waves.splice(k,1)}
+}
+
+function draw(){
+  x.globalCompositeOperation='source-over';
+  x.fillStyle='rgba(0,0,6,.16)';x.fillRect(0,0,W,H);
+  x.globalCompositeOperation='lighter';
+  const buckets=cols.length;
+  for(let b=0;b<buckets;b++){
+    x.fillStyle=cols[b];x.beginPath();
+    for(let i=0;i<N;i++){
+      const s=Math.abs(vx[i])+Math.abs(vy[i]),bi=Math.min(buckets-1,(s*.7)|0);
+      if(bi===b)x.rect(px[i],py[i],1.7,1.7);
+    }
+    x.fill();
+  }
+  x.globalCompositeOperation='source-over';
+  for(const w of waves){x.strokeStyle='rgba(120,255,255,'+(w.life*.55)+')';x.lineWidth=2+w.life*3;x.beginPath();x.arc(w.x,w.y,w.r,0,6.2832);x.stroke()}
+  for(const w of wells){
+    const r=18+w.m*14,g=x.createRadialGradient(w.x,w.y,r*.2,w.x,w.y,r*3.2);
+    g.addColorStop(0,'rgba(255,170,60,.55)');g.addColorStop(.35,'rgba(255,80,40,.18)');g.addColorStop(1,'rgba(0,0,0,0)');
+    x.fillStyle=g;x.beginPath();x.arc(w.x,w.y,r*3.2,0,6.2832);x.fill();
+    x.fillStyle='#000';x.beginPath();x.arc(w.x,w.y,r*.55,0,6.2832);x.fill();
+    x.strokeStyle='rgba(255,210,140,.9)';x.lineWidth=1.5;x.beginPath();x.ellipse(w.x,w.y,r*.8,r*.8,0,0,6.2832);x.stroke();
+  }
+  if(ptr.down){x.strokeStyle=ptr.repel?'rgba(255,60,120,.8)':'rgba(80,255,255,.8)';x.lineWidth=1.5;x.beginPath();x.arc(ptr.x,ptr.y,14+Math.sin(frame*.3)*4,0,6.2832);x.stroke()}
+}
+
+let last=performance.now(),fps=60;
+function loop(t){
+  step();draw();frame++;
+  fps+=((1000/(t-last||16))-fps)*.05;last=t;
+  if(frame%20===0)stat.textContent=N+' particles / '+wells.length+' wells / '+swallowed+' swallowed / '+fps.toFixed(0)+' fps';
+  requestAnimationFrame(loop);
+}
+preset(1);requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
